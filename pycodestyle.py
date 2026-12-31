@@ -116,8 +116,6 @@ DOCSTRING_REGEX = re.compile(r'u?r?["\']')
 EXTRANEOUS_WHITESPACE_REGEX = re.compile(r'[\[({][ \t]|[ \t][\]}),;:](?!=)')
 WHITESPACE_AFTER_DECORATOR_REGEX = re.compile(r'@\s')
 WHITESPACE_AFTER_COMMA_REGEX = re.compile(r'[,;:]\s*(?:  |\t)')
-COMPARE_SINGLETON_REGEX = re.compile(r'(\bNone|\bFalse|\bTrue)?\s*([=!]=)'
-                                     r'\s*(?(1)|(None|False|True))\b')
 COMPARE_NEGATIVE_REGEX = re.compile(r'\b(?<!is\s)(not)\s+[^][)(}{ ]+\s+'
                                     r'(in|is)\s')
 COMPARE_TYPE_REGEX = re.compile(
@@ -1433,8 +1431,13 @@ def break_after_binary_operator(logical_line, tokens):
         prev_start = start
 
 
+# These operators bind more tightly than comparisons.
+_SINGLETON_PREFIXES = WS_OPTIONAL_OPERATORS | {'~', 'await'}
+_SINGLETON_SUFFIXES = WS_OPTIONAL_OPERATORS | {'.', '[', '('}
+
+
 @register_check
-def comparison_to_singleton(logical_line, noqa):
+def comparison_to_singleton(logical_line, tokens, noqa):
     r"""Comparison to singletons should use "is" or "is not".
 
     Comparisons to singletons like None should always be done
@@ -1451,13 +1454,26 @@ def comparison_to_singleton(logical_line, noqa):
     None was set to some other value.  The other value might have a type
     (such as a container) that could be false in a boolean context!
     """
-    if noqa:
+    if noqa or ('==' not in logical_line and '!=' not in logical_line):
         return
 
-    for match in COMPARE_SINGLETON_REGEX.finditer(logical_line):
-        singleton = match.group(1) or match.group(3)
-        same = (match.group(2) == '==')
+    tokens = [t for t in tokens if t.type not in SKIP_COMMENTS]
+    for i in range(1, len(tokens) - 1):
+        op = tokens[i]
+        if op.string not in {'==', '!='}:
+            continue
 
+        if (tokens[i - 1].string in SINGLETONS and
+                (i == 1 or tokens[i - 2].string not in _SINGLETON_PREFIXES)):
+            singleton = tokens[i - 1].string
+        elif (tokens[i + 1].string in SINGLETONS and
+              (i + 2 == len(tokens) or
+               tokens[i + 2].string not in _SINGLETON_SUFFIXES)):
+            singleton = tokens[i + 1].string
+        else:
+            continue
+
+        same = op.string == '=='
         msg = "'if cond is %s:'" % (('' if same else 'not ') + singleton)
         if singleton in ('None',):
             code = 'E711'
@@ -1466,8 +1482,8 @@ def comparison_to_singleton(logical_line, noqa):
             nonzero = ((singleton == 'True' and same) or
                        (singleton == 'False' and not same))
             msg += " or 'if %scond:'" % ('' if nonzero else 'not ')
-        yield match.start(2), ("%s comparison to %s should be %s" %
-                               (code, singleton, msg))
+        yield op.start, ("%s comparison to %s should be %s" %
+                         (code, singleton, msg))
 
 
 @register_check

@@ -1,3 +1,15 @@
+#: Okay
+assert x % None == tuple(1)
+#: Okay
+assert flags & True != expected
+#: Okay
+assert expected == True | flags
+assert expected != False.real
+assert -True == expected
+#: E711:1:21
+assert flags & True == None
+#: E712:1:13
+assert True != flags & False
 #: E711
 if res == None:
     pass
